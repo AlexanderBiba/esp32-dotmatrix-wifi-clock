@@ -6,7 +6,9 @@
 #include "settings.h"
 #include "charmaps.h"
 
+#if !defined(ESP32_PINOUT) && !defined(ESP32S2_PINOUT)
 #define ESP32S2_PINOUT 1
+#endif
 
 // GPIO pins
 #ifdef ESP32_PINOUT

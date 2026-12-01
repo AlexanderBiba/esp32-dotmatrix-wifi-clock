@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <EEPROM.h>
+#include <esp_idf_version.h>
 #include <esp_task_wdt.h>
 #include <WiFi.h>
 
@@ -40,7 +41,19 @@ void setup(void)
     delay(1000);
 
     EEPROM.begin(0x400);
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+    esp_task_wdt_config_t wdt_config = {
+        .timeout_ms = WATCHDOG_TIMEOUT * 1000,
+        .idle_core_mask = 0,
+        .trigger_panic = true,
+    };
+    if (esp_task_wdt_reconfigure(&wdt_config) != ESP_OK)
+    {
+        esp_task_wdt_init(&wdt_config);
+    }
+#else
     esp_task_wdt_init(WATCHDOG_TIMEOUT, true);
+#endif
     esp_task_wdt_add(NULL);
 
     settings = new AppSettings();
