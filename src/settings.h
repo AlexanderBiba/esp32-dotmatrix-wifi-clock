@@ -12,7 +12,7 @@
 #define MESSAGE_BUFFER_SIZE 255
 
 #define MAGIC_NUMBER 0x5A
-#define SETTINGS_VERSION 2  // Increment when structure changes
+#define SETTINGS_VERSION 3  // Increment when structure changes
 #define BASE_EEPROM_ADDR 0
 
 class AppSettings

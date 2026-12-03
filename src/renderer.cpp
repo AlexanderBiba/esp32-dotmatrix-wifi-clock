@@ -216,6 +216,49 @@ void Renderer::setRaw(uint8_t rawBuffer[MAX_DEVICES * 8])
     }
 }
 
+void Renderer::setRawImmediate(uint8_t rawBuffer[MAX_DEVICES * 8])
+{
+    if (rawBuffer == nullptr)
+        return;
+
+    scrollContent = false;
+    newRawAvailable = false;
+    newMessageAvailable = false;
+
+    uint8_t temp[MAX_DEVICES * 8];
+    memcpy(temp, rawBuffer, sizeof(temp));
+    if (settings->getFlipped())
+    {
+        horizontalFlip(temp, MAX_DEVICES * 8);
+    }
+    mx->setBuffer(mx->getColumnCount() - 1, MAX_DEVICES * 8, temp);
+}
+
+void Renderer::showOtaProgress(uint8_t percent)
+{
+    if (percent > 100)
+    {
+        percent = 100;
+    }
+
+    uint8_t bar[MAX_DEVICES * 8] = {0};
+    // Bordered progress bar across all 32 columns (rows 1..6, filled rows 2..5)
+    uint8_t filledCols = (uint16_t)percent * (MAX_DEVICES * 8 - 2) / 100;
+
+    bar[0] = 0x7E; // Left border (rows 1..6)
+    bar[MAX_DEVICES * 8 - 1] = 0x7E; // Right border
+    for (uint8_t x = 1; x < MAX_DEVICES * 8 - 1; x++)
+    {
+        bar[x] = 0x42; // Top (bit 1) and bottom (bit 6) border
+        if (x - 1 < filledCols)
+        {
+            bar[x] |= 0x3C; // Inner fill (bits 2..5)
+        }
+    }
+
+    setRawImmediate(bar);
+}
+
 void Renderer::updateBrightness()
 {
     mx->control(MD_MAX72XX::INTENSITY, settings->getBrightness());

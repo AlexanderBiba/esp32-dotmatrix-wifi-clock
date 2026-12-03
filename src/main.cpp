@@ -19,6 +19,7 @@
 #include "snake.h"
 #include "rain.h"
 #include "countdown.h"
+#include "pixelart.h"
 
 #define PRINT_CALLBACK 0
 #define DEBUG 1
@@ -34,6 +35,7 @@ Weather *weather;
 Snake *snake;
 Rain *rain;
 Countdown *countdown;
+PixelArt *pixelArt;
 
 void setup(void)
 {
@@ -58,7 +60,7 @@ void setup(void)
 
     settings = new AppSettings();
     renderer = new Renderer(settings);
-    appServer = new AppServer(settings);
+    appServer = new AppServer(settings, renderer);
 
     // WiFi-dependent components created when WiFi connects
     clk = nullptr;
@@ -67,6 +69,7 @@ void setup(void)
     snake = nullptr;
     rain = nullptr;
     countdown = nullptr;
+    pixelArt = nullptr;
 
     esp_task_wdt_reset();
 }
@@ -74,6 +77,8 @@ void setup(void)
 // Cleanup function to prevent memory leaks
 void cleanup(void)
 {
+    if (pixelArt)
+        delete pixelArt;
     if (rain)
         delete rain;
     if (snake)
@@ -94,75 +99,6 @@ void cleanup(void)
         delete settings;
 }
 
-void handleControlRequest(char *requestBuffer)
-{
-    Serial.printf("Control request: %s\n", requestBuffer);
-    JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, requestBuffer);
-    if (error)
-    {
-        Serial.printf("Control deserializeJson() failed: %s\n", error.f_str());
-        return;
-    }
-
-    bool updateWeather = false;
-
-    if (doc["brightness"])
-    {
-        settings->setBrightness(doc["brightness"]);
-        renderer->updateBrightness();
-    }
-    if (doc["timezone"])
-    {
-        settings->setTimezone(doc["timezone"]);
-        if (clk != nullptr)
-        {
-            clk->updateTimezone();
-        }
-    }
-    if (doc["latitude"])
-    {
-        settings->setLatitude(doc["latitude"]);
-        updateWeather = true;
-    }
-    if (doc["longitude"])
-    {
-        settings->setLongitude(doc["longitude"]);
-        updateWeather = true;
-    }
-    if (doc["weatherUnits"])
-    {
-        settings->setWeatherUnits(!strcmp(doc["weatherUnits"], "c") ? 'c' : 'f');
-        updateWeather = true;
-    }
-    if (doc["dateFormat"])
-    {
-        settings->setDateFormat(!strcmp(doc["dateFormat"], "ddmm") ? 'd' : 'm');
-    }
-    if (doc["mdnsDomain"])
-    {
-        settings->setMdnsDomain(doc["mdnsDomain"]);
-    }
-    if (doc["message"])
-    {
-        settings->setMessage(doc["message"]);
-    }
-    if (doc["countdownTargetDate"])
-    {
-        settings->setCountdownTargetDate(doc["countdownTargetDate"]);
-        if (countdown != nullptr)
-        {
-            countdown->updateCountdownData();
-        }
-    }
-
-    if (updateWeather && weather != nullptr)
-    {
-        weather->updateWeatherData();
-    }
-}
-
-
 // Helper function to identify scrolling modes
 bool isScrollingMode(OperationMode mode)
 {
@@ -175,9 +111,15 @@ void loop(void)
 
     appServer->processWiFi();
 
+    // Let OTA progress bar own the display while flashing
+    if (appServer->isOtaInProgress())
+    {
+        return;
+    }
+
     if (WiFi.status() != WL_CONNECTED)
     {
-        static long lastWiFiCheck = 0;
+        static unsigned long lastWiFiCheck = 0;
         static bool setWifiMessage = false;
         if (!setWifiMessage && (millis() - lastWiFiCheck > 1000))
         {
@@ -198,7 +140,72 @@ void loop(void)
         snake = new Snake(settings);
         rain = new Rain(settings);
         countdown = new Countdown(settings);
+        pixelArt = new PixelArt();
+
+        appServer->attachModules(snake, pixelArt, [](bool weatherChanged, bool tzChanged, bool cdChanged) {
+            if (tzChanged && clk != nullptr)
+            {
+                clk->updateTimezone();
+            }
+            if (cdChanged && countdown != nullptr)
+            {
+                countdown->updateCountdownData();
+            }
+            if (weatherChanged && weather != nullptr)
+            {
+                weather->updateWeatherData();
+            }
+        });
+
         componentsCreated = true;
+    }
+
+    // Handle live interactive overrides (Arcade Snake or Pixel Painter live canvas)
+    static bool overrideWasActive = false;
+    static unsigned long lastOverrideDrawMs = 0;
+    static uint8_t lastOverrideFrame[MAX_DEVICES * 8] = {0};
+    static bool hasLastOverrideFrame = false;
+
+    if (snake != nullptr && snake->isInteractive())
+    {
+        if (!overrideWasActive)
+        {
+            hasLastOverrideFrame = false;
+        }
+        overrideWasActive = true;
+        if (millis() - lastOverrideDrawMs >= 20)
+        {
+            lastOverrideDrawMs = millis();
+            uint8_t *frame = snake->getSnake();
+            if (!hasLastOverrideFrame || memcmp(lastOverrideFrame, frame, MAX_DEVICES * 8) != 0)
+            {
+                memcpy(lastOverrideFrame, frame, MAX_DEVICES * 8);
+                hasLastOverrideFrame = true;
+                renderer->setRawImmediate(frame);
+            }
+        }
+        return;
+    }
+
+    if (pixelArt != nullptr && pixelArt->isPreviewActive())
+    {
+        if (!overrideWasActive)
+        {
+            hasLastOverrideFrame = false;
+        }
+        overrideWasActive = true;
+        if (millis() - lastOverrideDrawMs >= 35)
+        {
+            lastOverrideDrawMs = millis();
+            uint8_t *frame = pixelArt->getFrame();
+            if (!hasLastOverrideFrame || memcmp(lastOverrideFrame, frame, MAX_DEVICES * 8) != 0)
+            {
+                memcpy(lastOverrideFrame, frame, MAX_DEVICES * 8);
+                hasLastOverrideFrame = true;
+                renderer->setRawImmediate(frame);
+            }
+        }
+        return;
     }
 
     static Card *cards[OPERATION_MODE_LENGTH] = {
@@ -208,8 +215,9 @@ void loop(void)
         new Card(OperationMode::MESSAGE, 5000),     // Index 3
         new Card(OperationMode::COUNTDOWN, 5000),   // Index 4
         new Card(OperationMode::SNAKE, 5000),       // Index 5
-        new Card(OperationMode::RAIN, 5000),         // Index 6
-        new Card(OperationMode::IP_ADDRESS, 5000)   // Index 7
+        new Card(OperationMode::RAIN, 5000),        // Index 6
+        new Card(OperationMode::IP_ADDRESS, 5000),  // Index 7
+        new Card(OperationMode::PIXEL_ART, 8000)    // Index 8
     };
     static const size_t numCards = sizeof(cards) / sizeof(cards[0]);
     static uint8_t currentState = 0;
@@ -217,9 +225,9 @@ void loop(void)
 
     OperationMode prevOperationMode = operationMode;
 
-    // card switching logic
-    static long curCardTime = 0;
-    static long cardSwitchTime = 5000;
+    // Card switching logic
+    static unsigned long curCardTime = 0;
+    static unsigned long cardSwitchTime = 5000;
     if (millis() - curCardTime > cardSwitchTime)
     {
         curCardTime = millis();
@@ -228,20 +236,6 @@ void loop(void)
         uint8_t *cardOrder = settings->getCardOrder();
         uint8_t activeCardCount = 0;
         uint8_t activeCardIndices[OPERATION_MODE_LENGTH];
-
-        Serial.printf("Current card order: ");
-        for (int i = 0; i < OPERATION_MODE_LENGTH; i++)
-        {
-            Serial.printf("%d ", cardOrder[i]);
-        }
-        Serial.println();
-
-        Serial.printf("Active cards: ");
-        for (int i = 0; i < OPERATION_MODE_LENGTH; i++)
-        {
-            Serial.printf("%d ", activeCards[i]);
-        }
-        Serial.println();
 
         for (uint8_t orderIndex = 0; orderIndex < OPERATION_MODE_LENGTH; orderIndex++)
         {
@@ -253,8 +247,6 @@ void loop(void)
             }
         }
 
-        Serial.printf("Active card count: %d\n", activeCardCount);
-
         if (activeCardCount == 0)
         {
             operationMode = OperationMode::IP_ADDRESS;
@@ -265,7 +257,7 @@ void loop(void)
             currentState = activeCardIndices[0];
             operationMode = cards[currentState]->getOperationMode();
             uint16_t *cardDurations = settings->getCardDurations();
-            cardSwitchTime = cardDurations[static_cast<int>(operationMode)] * 1000;
+            cardSwitchTime = cardDurations[static_cast<int>(operationMode)] * 1000UL;
         }
         else
         {
@@ -283,76 +275,30 @@ void loop(void)
             currentState = activeCardIndices[currentActiveIndex];
             operationMode = cards[currentState]->getOperationMode();
             uint16_t *cardDurations = settings->getCardDurations();
-            cardSwitchTime = cardDurations[static_cast<int>(operationMode)] * 1000;
+            cardSwitchTime = cardDurations[static_cast<int>(operationMode)] * 1000UL;
         }
     }
 
-    // handle control requests
-    static char messageBuffer[REQUEST_BUFFER_SIZE];
-    static char countdownBuffer[REQUEST_BUFFER_SIZE];
-    static char controlBuffer[REQUEST_BUFFER_SIZE];
-    static char cardOrderBuffer[REQUEST_BUFFER_SIZE];
-    static char cardDurationsBuffer[REQUEST_BUFFER_SIZE];
-    bool activeCards[OPERATION_MODE_LENGTH] = {0};
-
-    try
+    // Handle cards
+    bool reset = (prevOperationMode != operationMode) || overrideWasActive;
+    if (overrideWasActive)
     {
-        switch (appServer->handleWiFi(messageBuffer, countdownBuffer, controlBuffer, cardOrderBuffer, cardDurationsBuffer, activeCards))
-        {
-        case AppServer::RequestMode::MODE:
-        {
-            settings->setActiveCards(activeCards);
-            // If MESSAGE card is active and we have message content, store it
-            if (activeCards[static_cast<int>(OperationMode::MESSAGE)] && strlen(messageBuffer) > 0)
-            {
-                settings->setMessage(messageBuffer);
-            }
-            // If COUNTDOWN card is active and we have countdown timestamp, store it
-            if (activeCards[static_cast<int>(OperationMode::COUNTDOWN)] && strlen(countdownBuffer) > 0)
-            {
-                time_t timestamp = atol(countdownBuffer);
-                settings->setCountdownTargetDate(timestamp);
-                if (countdown != nullptr)
-                {
-                    countdown->updateCountdownData();
-                }
-            }
-            break;
-        }
-        case AppServer::RequestMode::CNTL:
-            handleControlRequest(controlBuffer);
-            break;
-        case AppServer::RequestMode::SETT:
-        case AppServer::RequestMode::CARD_ORDER:
-        case AppServer::RequestMode::CARD_DURATIONS:
-            break;
-        default:
-            break;
-        }
-    }
-    catch (...)
-    {
-        Serial.println("Error handling WiFi request");
+        overrideWasActive = false;
+        curCardTime = millis();
     }
 
-    // handle cards
-    bool reset = prevOperationMode != operationMode;
     if (reset)
     {
-        // If the previous card was a long-running scrolling message,
-        // tell it to finish up gracefully.
         if (isScrollingMode(prevOperationMode))
         {
             renderer->stopMessage();
         }
-
-        // For ANY transition to a new card, we want to trigger the slide-in effect.
-        // Setting scrollContent to true enables the animation engine.
         renderer->setScrollContent(true);
     }
 
-    static long prevTime = 0;
-    if (reset || millis() - prevTime > 100)
+    static unsigned long prevTime = 0;
+    unsigned long refreshInterval = (operationMode == OperationMode::PIXEL_ART) ? 50 : 100;
+    if (reset || millis() - prevTime > refreshInterval)
     {
         prevTime = millis();
         try
@@ -430,6 +376,18 @@ void loop(void)
                 renderer->setMessage(ipMessage);
             }
             break;
+            case OperationMode::PIXEL_ART:
+                if (pixelArt != nullptr)
+                {
+                    renderer->setRaw(pixelArt->getFrame());
+                }
+                else
+                {
+                    renderer->setMessage("Pixel art not available");
+                }
+                break;
+            default:
+                break;
             }
         }
         catch (...)
@@ -439,7 +397,7 @@ void loop(void)
         }
     }
 
-    // scroll if required
+    // Scroll if required
     try
     {
         renderer->scrollText();

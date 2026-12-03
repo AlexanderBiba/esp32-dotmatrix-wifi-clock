@@ -15,6 +15,7 @@ enum struct OperationMode
     SNAKE,         // Index 5
     RAIN,          // Index 6
     IP_ADDRESS,    // Index 7 - Renamed from SYSTEM_STATUS
+    PIXEL_ART,     // Index 8 - Custom 32x8 static/animated pixel art
     OPERATION_MODE_COUNT
 };
 
@@ -28,6 +29,7 @@ const char OperationModeStr[OPERATION_MODE_LENGTH][32] = {
     "COUNTDOWN",
     "SNAKE",
     "RAIN",
-    "IP"}; // Renamed from SYSTEM
+    "IP",
+    "PIXEL_ART"};
 
 #endif

@@ -19,6 +19,8 @@ public:
     void setScrollContent(bool val);
     void updateBrightness();
     void setRaw(uint8_t rawBuffer[MAX_DEVICES * 8]);
+    void setRawImmediate(uint8_t rawBuffer[MAX_DEVICES * 8]);
+    void showOtaProgress(uint8_t percent);
     uint8_t *loadStringToBitmap(const char *str, uint8_t *bitmap, bool smallNumbers = false);
     void alignBitmapContentToCenter(uint8_t *bitmap, uint8_t *endPtr);
     uint8_t writeCharToBuffer(char c, uint8_t *buffer);

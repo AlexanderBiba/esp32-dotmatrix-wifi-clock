@@ -114,6 +114,9 @@ AppSettings::AppSettings()
                 case 7: // IP_ADDRESS
                     settings.cardDurations[i] = 5; // 5 seconds
                     break;
+                case 8: // PIXEL_ART
+                    settings.cardDurations[i] = 8; // 8 seconds
+                    break;
                 default:
                     settings.cardDurations[i] = 5; // Default 5 seconds
                     break;
@@ -139,13 +142,19 @@ AppSettings::AppSettings()
         if (settings.version < SETTINGS_VERSION) {
           Serial.printf("Settings version %d detected, migrating to version %d\n", settings.version, SETTINGS_VERSION);
           
-          // Initialize countdown target date for new structure
-          settings.countdown.targetDate = 0;
+          if (settings.version < 2) {
+            // Initialize countdown target date for v1 -> v2+
+            settings.countdown.targetDate = 0;
+          }
+          if (settings.version < 3) {
+            // Preserve activeCards[0..7] from v2, default new PIXEL_ART card to inactive
+            settings.activeCards[static_cast<int>(OperationMode::PIXEL_ART)] = false;
+          }
           
           // Re-initialize card order and durations with new structure
           for (int i = 0; i < OPERATION_MODE_LENGTH; ++i)
           {
-            settings.cardOrder[i] = i; // Default order: 0, 1, 2, 3, 4, 5, 6, 7
+            settings.cardOrder[i] = i; // Default order: 0..OPERATION_MODE_LENGTH-1
             
             // Set default durations (in seconds)
             switch (i) {
@@ -172,6 +181,9 @@ AppSettings::AppSettings()
                     break;
                 case 7: // IP_ADDRESS
                     settings.cardDurations[i] = 5; // 5 seconds
+                    break;
+                case 8: // PIXEL_ART
+                    settings.cardDurations[i] = 8; // 8 seconds
                     break;
                 default:
                     settings.cardDurations[i] = 5; // Default 5 seconds
@@ -465,6 +477,9 @@ void AppSettings::setDefaultValues()
                 break;
             case 7: // IP_ADDRESS
                 settings.cardDurations[i] = 5; // 5 seconds
+                break;
+            case 8: // PIXEL_ART
+                settings.cardDurations[i] = 8; // 8 seconds
                 break;
             default:
                 settings.cardDurations[i] = 5; // Default 5 seconds

@@ -11,4 +11,5 @@ def before_build(source, target, env):
     else:
         print(result.stdout)
 
+env.AddPreAction("${BUILD_DIR}/src/appserver.cpp.o", before_build)
 env.AddPreAction("${BUILD_DIR}/src/main.cpp.o", before_build)
